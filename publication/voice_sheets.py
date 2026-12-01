@@ -9,11 +9,12 @@ from score.notes import NoteEvent
 class VoiceSheet:
     voice: str
     phrases: tuple[PhraseLine, ...]
+    calls: tuple = ()
 
 
-def build_voice_sheet(voice, phrases, placements):
+def build_voice_sheet(voice, phrases, placements, calls=()):
     lines = layout_phrases(voice, phrases)
-    return VoiceSheet(voice.voice, place_breath_marks(lines, placements))
+    return VoiceSheet(voice.voice, place_breath_marks(lines, placements), tuple(calls))
 
 
 def find_phrase_on_sheet(sheet, phrase):
@@ -39,13 +40,21 @@ def voice_sheet_to_record(sheet):
             }
             for line in sheet.phrases
         ],
+        'calls': [
+            {'cue': call.cue, 'phrase': call.phrase, 'position': call.position, 'digits': list(call.digits)}
+            for call in sheet.calls
+        ],
     }
 
 
 def voice_sheet_from_record(record):
+    from publication.calls import CallDeclaration
+
     phrases = []
     for line in record['phrases']:
         notes = tuple(NoteEvent(note['number'], parse_beat(note['beat']), note['lyric']) for note in line['notes'])
         marks = tuple(PrintedMark(**mark) for mark in line['marks'])
         phrases.append(PhraseLine(line['phrase'], notes, marks))
-    return VoiceSheet(record['voice'], tuple(phrases))
+    calls = tuple(CallDeclaration(call['cue'], call['phrase'], call['position'], tuple(call['digits']))
+                  for call in record.get('calls', []))
+    return VoiceSheet(record['voice'], tuple(phrases), calls)

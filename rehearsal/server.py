@@ -9,7 +9,7 @@ from rehearsal.service import RehearsalService
 
 
 _POST_ROUTES = {'/load': 'load', '/edit': 'edit', '/issue': 'issue', '/mark': 'mark',
-                '/handout': 'handout', '/close': 'close'}
+                '/handout': 'handout', '/close': 'close', '/call-round': 'open_call_round'}
 _MAX_BODY_BYTES = 1_048_576
 
 
@@ -51,11 +51,12 @@ class RehearsalRequestHandler(BaseHTTPRequestHandler):
         if any(len(items) != 1 for items in values.values()):
             raise ValueError('duplicate_query_field')
         query = {key: items[0] for key, items in values.items()}
-        if 'issue' in query:
-            value = query['issue']
-            if not value.isascii() or not value.isdecimal():
-                raise ValueError('invalid_issue')
-            query['issue'] = int(value)
+        for key in ('issue', 'handout_id'):
+            if key in query:
+                value = query[key]
+                if not value.isascii() or not value.isdecimal():
+                    raise ValueError(f'invalid_{key}')
+                query[key] = int(value)
         return query
 
     def _handle(self, method):
@@ -65,9 +66,14 @@ class RehearsalRequestHandler(BaseHTTPRequestHandler):
                 if url.path == '/health':
                     self._send(200, {'status': 'ready'})
                     return
-                if url.path != '/read':
+                if url.path == '/call-round':
+                    result = self.server.service.call_round(self._read_query(url.query))
+                elif url.path == '/call-handout':
+                    result = self.server.service.call_handout(self._read_query(url.query))
+                elif url.path == '/read':
+                    result = self.server.service.read(self._read_query(url.query))
+                else:
                     raise KeyError('unknown_route')
-                result = self.server.service.read(self._read_query(url.query))
             else:
                 route = _POST_ROUTES.get(url.path)
                 if route is None:

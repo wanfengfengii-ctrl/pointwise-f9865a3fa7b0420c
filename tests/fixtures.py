@@ -73,7 +73,7 @@ class WorkflowCase(unittest.TestCase):
             return {
                 table: db.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
                 for table in ('drafts', 'revisions', 'operations', 'editions', 'breath_marks',
-                              'mark_receipts', 'runs', 'handouts', 'closeouts')
+                              'mark_receipts', 'runs', 'handouts', 'closeouts', 'call_rounds', 'call_handouts')
             }
 
 

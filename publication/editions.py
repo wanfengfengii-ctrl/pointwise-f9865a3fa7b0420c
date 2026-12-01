@@ -4,14 +4,16 @@ from annotations.current import list_working_marks
 from publication.voice_sheets import build_voice_sheet, voice_sheet_to_record
 
 
-def _working_sheet(voice, revision, receipts):
+def _working_sheet(voice, revision, receipts, calls=()):
     return build_voice_sheet(
-        voice, revision.phrases_for(voice.voice), list_working_marks(receipts, revision, voice.voice)
+        voice, revision.phrases_for(voice.voice), list_working_marks(receipts, revision, voice.voice), calls
     )
 
 
-def issue_score(score, revision, receipts, editions):
-    sheets = tuple(_working_sheet(voice, revision, receipts) for voice in score.voices)
+def issue_score(score, revision, receipts, editions, calls=None):
+    declarations = calls or {}
+    sheets = tuple(_working_sheet(voice, revision, receipts, declarations.get(voice.voice, ()))
+                   for voice in score.voices)
     edition = editions.save(score.draft, revision.revision, sheets)
     return {**asdict(edition), 'sheets': [voice_sheet_to_record(sheet) for sheet in sheets]}
 

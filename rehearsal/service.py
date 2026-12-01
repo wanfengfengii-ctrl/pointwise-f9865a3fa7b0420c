@@ -4,9 +4,12 @@ from dataclasses import asdict
 
 from annotations.intake import submit_mark
 from annotations.receipts import ReceiptStore
+from publication.calls import parse_calls
 from publication.editions import issue_score, read_score
 from publication.history import EditionStore
 from rehearsal.closeout import CloseoutStore, close_run
+from rehearsal.callround import (CallRoundStore, call_status, open_call_round, parse_digit, parse_request,
+                                 record_call_handout)
 from rehearsal.errors import require_fields, require_integer, require_text
 from rehearsal.handouts import HandoutStore, record_handout
 from rehearsal.parts import PartStore
@@ -36,7 +39,7 @@ class RehearsalService:
     def initialize(self):
         with self._transaction(write=True) as db:
             for store in (ScoreStore, RevisionStore, OperationStore, EditionStore, ReceiptStore,
-                          RunStore, PartStore, HandoutStore, CloseoutStore):
+                          RunStore, PartStore, HandoutStore, CloseoutStore, CallRoundStore):
                 store(db).initialize()
 
     def prepare_run(self, run, draft):
@@ -77,13 +80,14 @@ class RehearsalService:
             return {'revision': revision.revision, 'operation': operation.operation}
 
     def issue(self, payload):
-        require_fields(payload, {'draft', 'revision'})
+        require_fields(payload, {'draft', 'revision'}, {'calls'})
         draft = require_text(payload['draft'], 'draft')
         revision = require_integer(payload['revision'], 'revision', 1)
         with self._transaction(write=True) as db:
             score = ScoreStore(db).get(draft)
             selected = RevisionStore(db).get(draft, revision)
-            return issue_score(score, selected, ReceiptStore(db), EditionStore(db))
+            calls = parse_calls(payload.get('calls'), score, selected)
+            return issue_score(score, selected, ReceiptStore(db), EditionStore(db), calls)
 
     def read(self, query):
         require_fields(query, {'voice'}, {'draft', 'issue'})
@@ -101,14 +105,38 @@ class RehearsalService:
             return submit_mark(payload, EditionStore(db), ReceiptStore(db)).record
 
     def handout(self, payload):
-        require_fields(payload, {'run', 'voice', 'issue'})
+        require_fields(payload, {'run', 'voice', 'issue'}, {'request'})
         run = require_text(payload['run'], 'run')
         voice = require_text(payload['voice'], 'voice')
         issue = require_integer(payload['issue'], 'issue', 1)
+        if 'request' in payload:
+            request = parse_request(payload['request'])
+            with self._transaction(write=True) as db:
+                return record_call_handout(RunStore(db), PartStore(db), EditionStore(db), HandoutStore(db),
+                                           CallRoundStore(db), run=run, voice=voice, issue=issue, request=request)
         with self._transaction(write=True) as db:
             record = record_handout(RunStore(db), PartStore(db), EditionStore(db), HandoutStore(db),
                                     run=run, voice=voice, issue=issue)
             return asdict(record)
+
+    def open_call_round(self, payload):
+        require_fields(payload, {'run'})
+        run = require_text(payload['run'], 'run')
+        with self._transaction(write=True) as db:
+            return open_call_round(RunStore(db), CallRoundStore(db), HandoutStore(db), run)
+
+    def call_round(self, query):
+        require_fields(query, {'run'}, {'digit'})
+        run = require_text(query['run'], 'run')
+        digit = parse_digit(query['digit']) if 'digit' in query else None
+        with self._transaction() as db:
+            return call_status(CallRoundStore(db), PartStore(db), run, digit)
+
+    def call_handout(self, query):
+        require_fields(query, {'handout_id'})
+        handout_id = require_integer(query['handout_id'], 'handout_id', 1)
+        with self._transaction() as db:
+            return CallRoundStore(db).get_handout(handout_id)
 
     def close(self, payload):
         require_fields(payload, {'run'})

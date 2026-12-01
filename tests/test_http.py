@@ -133,3 +133,49 @@ class HttpTests(WorkflowCase):
             self.assertEqual(frozen, self.ok(client, '/read', issue=marked['issue'], voice='soprano'))
             self.assertEqual(trial_sheet, self.ok(client, '/read', issue=trial['issue'], voice='soprano'))
         return observed
+
+    def test_call_round_status_codes(self):
+        with self.server() as client:
+            load = self.ok(client, '/load', sample())
+            edition = self.ok(client, '/issue', {'draft': 'bridge', 'revision': load['revision']})
+            run = {'run': 'morning', 'voice': 'soprano', 'issue': edition['issue']}
+            self.service.prepare_run('morning', 'bridge')
+            plain = self.ok(client, '/handout', {k: run[k] for k in ('run', 'voice', 'issue')})
+            self.assertEqual(409, client.send(client.prepare('/call-round', {'run': 'morning'}))[0])
+            self.service.prepare_run('evening', 'bridge')
+            self.assertEqual({'run': 'evening', 'policy': 'aliases'},
+                             self.ok(client, '/call-round', {'run': 'evening'}))
+            head = self.ok(client, '/read', issue=edition['issue'], voice='soprano')['phrases'][0]['phrase']
+            for calls, error in (
+                (None, None),
+                ({'soprano': [{'cue': 'X', 'phrase': head, 'position': 2, 'digits': [1]}]}, None),
+                ({'soprano': [{'cue': 'X', 'phrase': head, 'position': 5, 'digits': [1]}]}, 'invalid_calls'),
+                ({'soprano': [{'cue': 'X', 'phrase': head, 'position': 0, 'digits': [0]}]}, 'invalid_calls'),
+            ):
+                body = {'draft': 'bridge', 'revision': load['revision']}
+                if calls is not None:
+                    body['calls'] = calls
+                status, result = client.send(client.prepare('/issue', body))
+                if error is None:
+                    self.assertEqual(200, status, result)
+                    declared = result['issue']
+                else:
+                    self.assertEqual((400, {'error': error}), (status, result))
+            first = self.ok(client, '/handout', {'run': 'evening', 'voice': 'soprano',
+                                                 'issue': declared, 'request': 'high'})
+            self.assertEqual('X', self.ok(client, '/call-round', run='evening', digit='1')['cue'])
+            self.assertEqual(first, self.ok(client, '/call-handout', handout_id=first['handout_id']))
+            self.assertEqual(404, client.send(client.prepare('/call-round', run='evening', digit='2'))[0])
+            self.assertEqual(404, client.send(client.prepare('/call-handout', handout_id=99))[0])
+            self.assertEqual(409, client.send(client.prepare('/handout', {'run': 'evening', 'voice': 'soprano',
+                                                                          'issue': edition['issue'],
+                                                                          'request': 'high'}))[0])
+            self.assertEqual(404, client.send(client.prepare('/call-round', run='missing'))[0])
+            again = self.ok(client, '/handout', {k: run[k] for k in ('run', 'voice', 'issue')})
+            self.assertEqual(('morning', 'soprano', edition['issue']),
+                             (again['run'], again['voice'], again['issue']))
+            self.assertEqual(plain['issue'], again['issue'])
+            current = self.ok(client, '/call-round', run='evening')
+            self.assertEqual(declared, current['current'][0]['issue'])
+            self.assertEqual([{'cue': 'X', 'digit': 1, 'phrase': head, 'position': 2}],
+                             current['current'][0]['printed'])
